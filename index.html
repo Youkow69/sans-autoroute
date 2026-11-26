@@ -228,8 +228,12 @@ async function photon(q){
     return {name, label: city ? name + ', ' + city : name, sub, lat, lon};
   });
 }
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 async function geocode(q){
-  const [ga, ph] = await Promise.all([geoAdmin(q).catch(() => []), photon(q).catch(() => [])]);
+  const [ga0, ph] = await Promise.all([geoAdmin(q).catch(() => []), photon(q).catch(() => [])]);
+  // geo.admin propose parfois des lieux sans rapport : on garde ceux qui contiennent le premier mot tapé.
+  const w = norm(q).split(/[\s,]+/).find(x => x.length >= 3 && !/^\d+$/.test(x));
+  const ga = w ? ga0.filter(p => norm(p.name + ' ' + p.sub).includes(w)) : ga0;
   const list = /\d/.test(q) ? ga.concat(ph) : ph.slice(0, 3).concat(ga.slice(0, 3), ph.slice(3), ga.slice(3));
   const out = [];
   for (const p of list){
@@ -362,7 +366,7 @@ async function compute(a, b, allowOut){
       } catch(e){}
     }
   }
-  return routes.map(analyse);
+  return routes.map(analyse).sort((x, y) => x.time - y.time);
 }
 
 /* ---------- Parkings (OpenStreetMap via Overpass) ---------- */
