@@ -149,7 +149,8 @@ const $ = s => document.querySelector(s);
 const VAL = 'https://valhalla1.openstreetmap.de/route';
 const PHO = 'https://photon.komoot.io';
 const GEO = 'https://api3.geo.admin.ch/rest/services/api/SearchServer';
-const OVP = ['https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const OVP_CH = 'https://overpass.osm.ch/api/interpreter';
+const OVP = ['https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
 const HOME = {name: 'Cortaillod', label: 'Cortaillod', sub: '2016 Cortaillod, Suisse', lat: 46.9431, lon: 6.8468};
 const FAV = [['Neuchâtel',46.9925,6.9310],['Berne',46.9480,7.4474],['Lausanne',46.5197,6.6323],['Montreux',46.4312,6.9107],['Yverdon-les-Bains',46.7785,6.6411],['Fribourg',46.8065,7.1620],['Bienne',47.1368,7.2468],['Genève',46.2044,6.1432]].map(([name, lat, lon]) => ({name, label: name, sub: 'Suisse', lat, lon}));
 // Contour simplifié de la Suisse [lon, lat]
@@ -365,7 +366,8 @@ async function compute(a, b, allowOut){
 }
 
 /* ---------- Parkings (OpenStreetMap via Overpass) ---------- */
-async function overpass(q){
+async function overpass(q, swiss){
+  const eps = swiss ? [OVP_CH].concat(OVP) : OVP;
   const ctrls = [];
   let done = false;
   const tryEp = (u, delay) => new Promise((res, rej) => {
@@ -379,9 +381,16 @@ async function overpass(q){
       } catch(e){ rej(e); }
     }, delay);
   });
-  const timer = setTimeout(() => ctrls.forEach(c => c.abort()), 20000);
-  try { const j = await Promise.any(OVP.map((u, i) => tryEp(u, i * 3000))); done = true; return j; }
+  const timer = setTimeout(() => ctrls.forEach(c => c.abort()), 14000);
+  try { const j = await Promise.any(eps.map((u, i) => tryEp(u, i * 2500))); done = true; return j; }
   finally { done = true; clearTimeout(timer); ctrls.forEach(c => c.abort()); }
+}
+// Secours si les serveurs Overpass ne répondent pas : parkings nommés via Photon (sans nombre de places).
+async function photonParks(dest){
+  const d = 0.015;
+  const box = [dest.lon - d, dest.lat - d * 0.7, dest.lon + d, dest.lat + d * 0.7].join(',');
+  const j = await getJSON(PHO + '/api/?q=parking&osm_tag=amenity:parking&limit=15&lang=fr&lat=' + dest.lat + '&lon=' + dest.lon + '&bbox=' + box, 7000);
+  return (j.features || []).map(f => ({tags: {name: f.properties.name}, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0]}));
 }
 const TYPES = {underground: 'souterrain', 'multi-storey': 'couvert (silo)', rooftop: 'sur le toit', surface: 'en plein air', street_side: 'le long de la rue', lane: 'le long de la rue', layby: 'le long de la rue'};
 function parkInfo(e, dest){
@@ -402,12 +411,18 @@ function parkInfo(e, dest){
   return {name: name || 'Parking public', type: TYPES[t.parking] || '', fee: t.fee === 'no' ? 'gratuit' : (t.fee ? 'payant' : ''), cap, d, lat: c.lat, lon: c.lon, score, pr: t.park_ride === 'yes', maxstay: t.maxstay || ''};
 }
 async function findParkings(dest){
-  let all = [];
+  const swiss = inCH(dest.lat, dest.lon);
+  let els = null;
   for (const r of [700, 1600]){
-    const j = await overpass('[out:json][timeout:12];nwr["amenity"="parking"](around:' + r + ',' + dest.lat + ',' + dest.lon + ');out center tags 80;');
-    all = (j.elements || []).map(e => parkInfo(e, dest)).filter(Boolean);
-    if (all.length >= 3) break;
+    try {
+      const j = await overpass('[out:json][timeout:12];nwr["amenity"="parking"](around:' + r + ',' + dest.lat + ',' + dest.lon + ');out center tags 80;', swiss);
+      els = j.elements || [];
+    } catch(e){ break; }
+    if (els.map(e => parkInfo(e, dest)).filter(Boolean).length >= 3) break;
   }
+  if (!els || !els.length){ const ph = await photonParks(dest).catch(() => null); if (ph) els = ph; }
+  if (!els) throw new Error('parkings indisponibles');
+  const all = els.map(e => parkInfo(e, dest)).filter(Boolean);
   all.sort((a, b) => a.score - b.score);
   const out = [];
   for (const p of all){

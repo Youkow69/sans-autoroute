@@ -1,5 +1,5 @@
 // Service worker : garde l'appli en cache pour qu'elle s'ouvre vite, même avec un réseau faible.
-const CACHE = 'sans-autoroute-v2';
+const CACHE = 'sans-autoroute-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 const STATIC_HOSTS = ['cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
